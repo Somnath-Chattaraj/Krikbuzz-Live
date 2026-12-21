@@ -49,6 +49,10 @@ const state = () => read("live") || { seq: 0, ...fresh() },
     all("SELECT json FROM balls ORDER BY seq DESC LIMIT ?", n)
       .reverse()
       .map(decode);
+const board = () =>
+  all(
+    "SELECT users.id,name,sum(coalesce(points,0)) points,count(points) played,sum(case when points=10 then 1 else 0 end) correct FROM picks JOIN users ON users.id=uid GROUP BY uid ORDER BY points DESC,correct DESC,users.id LIMIT 100",
+  );
 const app = express(),
   server = createServer(app),
   hub = new WebSocketServer({ noServer: true, maxPayload: 1024 });
@@ -145,12 +149,26 @@ function tick(seed = false) {
     s.seq = d.seq;
     d.state = s;
     d.commentary = ai.lines(d)[d.seq % ai.lines(d).length];
+    if (d.complete || d.ended)
+      for (let p of all(
+        "SELECT rowid,bucket FROM picks WHERE game=? AND innings=? AND over=?",
+        d.game,
+        d.innings,
+        d.over,
+      ))
+        run(
+          "UPDATE picks SET points=? WHERE rowid=?",
+          points(d.overRuns, p.bucket),
+          p.rowid,
+        );
     save("live", s);
     run("INSERT INTO balls VALUES(?,?)", d.seq, JSON.stringify(d));
     return { d, s };
   });
   if (seed) return;
   emit(d);
+  if (d.complete || d.ended)
+    emit({ type: "leaderboard", leaderboard: board() });
   if (ai.enabled)
     ai.commentary(d)
       .then((line) => {
@@ -316,6 +334,38 @@ api.get("/balls", (req, res) => {
     else setImmediate(page);
   }
   page();
+});
+api.get("/leaderboard", (_, res) => res.json({ leaderboard: board() }));
+api.post("/predictions", auth, (req, res) => {
+  let { game, innings, over, bucket } = req.body || {};
+  if (
+    !buckets.includes(bucket) ||
+    !Number.isInteger(innings) ||
+    !Number.isInteger(over)
+  )
+    return fail(res, 400, "Invalid prediction");
+  let pick = tx(() => {
+    let w = windowFor(state());
+    if (
+      !w ||
+      w.over !== over ||
+      w.innings !== innings ||
+      (game !== undefined && game !== w.game)
+    )
+      return null;
+    return run(
+      "INSERT OR IGNORE INTO picks VALUES(?,?,?,?,?,NULL)",
+      req.user.id,
+      w.game,
+      innings,
+      over,
+      bucket,
+    ).changes
+      ? { ...w, bucket }
+      : null;
+  });
+  if (!pick) return fail(res, 409, "Over locked or already predicted");
+  res.json(pick);
 });
 api.post("/simulate", auth, (req, res) => {
   if (req.user.role !== "admin") return fail(res, 403, "Admin only");
