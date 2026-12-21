@@ -53,8 +53,56 @@ const app = express(),
   server = createServer(app),
   hub = new WebSocketServer({ noServer: true, maxPayload: 1024 });
 let pub;
+function emit(event) {
+}
 const valid = (s) =>
   typeof s === "string" && /^\d+$/.test(s) && Number.isSafeInteger(+s);
+function tick(seed = false) {
+  let { d, s } = tx(() => {
+    let prev = state(),
+      { data: d, state: s } = deliver(prev, prev.seq + 1);
+    s.seq = d.seq;
+    d.state = s;
+    d.commentary = ai.lines(d)[d.seq % ai.lines(d).length];
+    save("live", s);
+    run("INSERT INTO balls VALUES(?,?)", d.seq, JSON.stringify(d));
+    return { d, s };
+  });
+  if (seed) return;
+  emit(d);
+  if (ai.enabled)
+    ai.commentary(d)
+      .then((line) => {
+        if (!line) return;
+        d.commentary = line;
+        d.ai = true;
+        run("UPDATE balls SET json=? WHERE seq=?", JSON.stringify(d), d.seq);
+        emit({ type: "commentary", seq: d.seq, commentary: line });
+      })
+      .catch(console.error);
+  if (d.ended)
+    ai.highlights(s)
+      .then((lines) => {
+        let summary = {
+          type: "summary",
+          game: s.game,
+          innings: s.innings,
+          lines,
+        };
+        save("summary", summary);
+        emit(summary);
+      })
+      .catch(console.error);
+  return d;
+}
+if (!primary && !pub) throw Error("REPLICA requires REDIS_URL");
+if (primary) {
+  if (!state().seq) for (let n = 0; n < 52; n++) tick(true);
+  setInterval(
+    tick,
+    Math.max(100, Math.min(2700, Number(env.INTERVAL_MS) || 2400)),
+  );
+}
 app.disable("x-powered-by");
 app.use((req, res, next) => {
   res.set(
