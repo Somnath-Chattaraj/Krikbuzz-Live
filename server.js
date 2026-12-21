@@ -53,10 +53,74 @@ const app = express(),
   server = createServer(app),
   hub = new WebSocketServer({ noServer: true, maxPayload: 1024 });
 let pub;
+function send(ws, msg) {
+  if (ws.readyState !== 1) return;
+  if (ws.bufferedAmount > 2000000) return ws.terminate();
+  ws.send(msg);
+}
+function broadcast(event) {
+  let data = JSON.stringify(event);
+  for (let ws of hub.clients) {
+    if (event.type === "ball") {
+      if (ws.replaying) continue;
+      if (event.seq <= ws.seq) continue;
+      if (event.seq !== ws.seq + 1) {
+        ws.close(1012);
+        continue;
+      }
+      ws.seq = event.seq;
+    }
+    send(ws, data);
+  }
+}
 function emit(event) {
+  broadcast(event);
 }
 const valid = (s) =>
   typeof s === "string" && /^\d+$/.test(s) && Number.isSafeInteger(+s);
+server.on("upgrade", (req, socket, head) => {
+  let u = new URL(req.url, "http://localhost"),
+    since = u.searchParams.get("since");
+  if (
+    u.pathname != "/ws" ||
+    u.searchParams.get("matchId") !== "demo" ||
+    (since !== null && !valid(since))
+  )
+    return socket.destroy();
+  hub.handleUpgrade(req, socket, head, (ws) => {
+    ws.on("error", () => ws.terminate());
+    ws.alive = true;
+    ws.on("pong", () => (ws.alive = true));
+    ws.seq = since === null ? state().seq : +since;
+    // Page replay so a long absence cannot starve live fans. Live events are
+    // already committed to the same log, so the cursor catches those too.
+    ws.replaying = true;
+    function replay() {
+      if (ws.readyState !== 1) return;
+      if (ws.bufferedAmount > 256000) return setTimeout(replay, 15);
+      let rows = all(
+        "SELECT seq,json FROM balls WHERE seq>? ORDER BY seq LIMIT 64",
+        ws.seq,
+      );
+      for (let row of rows) {
+        send(ws, row.json);
+        ws.seq = row.seq;
+      }
+      if (rows.length === 64) setImmediate(replay);
+      else ws.replaying = false;
+    }
+    replay();
+  });
+});
+setInterval(() => {
+  for (let ws of hub.clients) {
+    if (!ws.alive) ws.terminate();
+    else {
+      ws.alive = false;
+      ws.ping();
+    }
+  }
+}, 15000);
 function tick(seed = false) {
   let { d, s } = tx(() => {
     let prev = state(),
