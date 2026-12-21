@@ -202,7 +202,86 @@ app.use((req, res, next) => {
 const fail = (res, status, error) => res.status(status).json({ error }),
   hash = (t) => createHash("sha256").update(t).digest("hex"),
   derive = promisify(scrypt);
+const user = (req) =>
+  get(
+    "SELECT id,email,name,role FROM users JOIN sessions ON users.id=uid WHERE token=? AND expires>?",
+    hash(req.get("authorization")?.match(/^Bearer (.+)$/i)?.[1] || ""),
+    Date.now(),
+  );
+function auth(req, res, next) {
+  req.user = user(req);
+  if (!req.user) return fail(res, 401, "Sign in to continue");
+  next();
+}
 app.get("/api/health", (_, res) => res.json({ status: "ok" }));
+const limits = new Map();
+function limit(id, n, ms) {
+  let now = Date.now(),
+    times = (limits.get(id) || []).filter((t) => t > now - ms);
+  if (times.length >= n) return true;
+  limits.set(id, [...times, now]);
+  return false;
+}
+setInterval(() => {
+  for (let [k, v] of limits)
+    if (v.at(-1) < Date.now() - 60000) limits.delete(k);
+}, 60000);
+app.post(["/api/auth/signup", "/api/auth/login"], async (req, res) => {
+  let { email, password, name } = req.body || {},
+    signup = req.path.endsWith("signup");
+  if (
+    typeof email !== "string" ||
+    !/^\S+@\S+\.\S+$/.test(email) ||
+    email.length > 254 ||
+    typeof password !== "string" ||
+    password.length < 8 ||
+    password.length > 128 ||
+    (signup && (typeof name !== "string" || !name.trim() || name.length > 40))
+  )
+    return fail(
+      res,
+      400,
+      "Enter valid details and a password of 8–128 characters",
+    );
+  email = email.toLowerCase();
+  if (limit("auth" + email, 15, 60000) || limit("ip" + req.ip, 100, 60000))
+    return fail(res, 429, "Try again in a minute");
+  let row = get("SELECT * FROM users WHERE email=?", email),
+    salt = row?.salt || randomBytes(16).toString("hex"),
+    digest = await derive(password, salt, 64);
+  if (signup) {
+    if (
+      !run(
+        "INSERT OR IGNORE INTO users(email,name,salt,hash,role) VALUES(?,?,?,?,'fan')",
+        email,
+        name.trim(),
+        salt,
+        digest.toString("hex"),
+      ).changes
+    )
+      return fail(res, 409, "Email already registered");
+  } else if (!row || !timingSafeEqual(digest, Buffer.from(row.hash, "hex")))
+    return fail(res, 401, "Invalid email or password");
+  let profile = get(
+      "SELECT id,email,name,role FROM users WHERE email=?",
+      email,
+    ),
+    token = randomBytes(32).toString("hex");
+  run(
+    "INSERT INTO sessions VALUES(?,?,?)",
+    hash(token),
+    profile.id,
+    Date.now() + 604800000,
+  );
+  res.json({ token, user: profile });
+});
+app.post("/api/auth/logout", auth, (req, res) => {
+  run(
+    "DELETE FROM sessions WHERE token=?",
+    hash(req.get("authorization").slice(7)),
+  );
+  res.sendStatus(204);
+});
 function match() {
   let s = state();
   return {
@@ -237,6 +316,10 @@ api.get("/balls", (req, res) => {
     else setImmediate(page);
   }
   page();
+});
+api.post("/simulate", auth, (req, res) => {
+  if (req.user.role !== "admin") return fail(res, 403, "Admin only");
+  res.json(tick());
 });
 app.use("/api", (_, res) => fail(res, 404, "Not found"));
 app.use(express.static("dist"));
