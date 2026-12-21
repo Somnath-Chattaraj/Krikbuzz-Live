@@ -1,0 +1,120 @@
+import express from "express";
+import { createServer } from "node:http";
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync } from "node:fs";
+import { randomBytes, scrypt, createHash, timingSafeEqual } from "node:crypto";
+import { promisify } from "node:util";
+import { WebSocketServer } from "ws";
+import { createClient } from "redis";
+import * as push from "web-push";
+import { fresh, deliver, buckets, points, windowFor } from "./game.js";
+import * as ai from "./ai.js";
+const env = process.env,
+  dir = env.DATA_DIR || "data",
+  primary = env.REPLICA !== "1",
+  instance = randomBytes(10).toString("hex");
+mkdirSync(dir, { recursive: true });
+const db = new DatabaseSync(dir + "/live.sqlite");
+db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE,name TEXT,salt TEXT,hash TEXT,role TEXT);
+CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,uid INTEGER,expires INTEGER);
+CREATE TABLE IF NOT EXISTS balls(seq INTEGER PRIMARY KEY,json TEXT);
+CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY,v TEXT);
+CREATE TABLE IF NOT EXISTS picks(uid INTEGER,game INTEGER,innings INTEGER,over INTEGER,bucket TEXT,points INTEGER,PRIMARY KEY(uid,game,innings,over));
+CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY,uid INTEGER,text TEXT,at INTEGER);
+CREATE INDEX IF NOT EXISTS chat_limit ON chat(uid,at);
+CREATE INDEX IF NOT EXISTS over_picks ON picks(game,innings,over);
+CREATE TABLE IF NOT EXISTS subscriptions(endpoint TEXT PRIMARY KEY,json TEXT);`);
+const get = (q, ...p) => db.prepare(q).get(...p),
+  all = (q, ...p) => db.prepare(q).all(...p),
+  run = (q, ...p) => db.prepare(q).run(...p);
+function tx(fn) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    let result = fn();
+    db.exec("COMMIT");
+    return result;
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+}
+const read = (k) =>
+    JSON.parse(get("SELECT v FROM kv WHERE k=?", k)?.v || "null"),
+  save = (k, v) =>
+    run("INSERT OR REPLACE INTO kv VALUES(?,?)", k, JSON.stringify(v));
+const state = () => read("live") || { seq: 0, ...fresh() },
+  decode = (row) => JSON.parse(row.json),
+  recent = (n = 30) =>
+    all("SELECT json FROM balls ORDER BY seq DESC LIMIT ?", n)
+      .reverse()
+      .map(decode);
+const app = express(),
+  server = createServer(app),
+  hub = new WebSocketServer({ noServer: true, maxPayload: 1024 });
+let pub;
+const valid = (s) =>
+  typeof s === "string" && /^\d+$/.test(s) && Number.isSafeInteger(+s);
+app.disable("x-powered-by");
+app.use((req, res, next) => {
+  res.set(
+    "Content-Security-Policy",
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+  );
+  res.set("Referrer-Policy", "no-referrer");
+  next();
+});
+app.use(express.json({ limit: "8kb" }));
+app.use((req, res, next) => {
+  res.set("X-Content-Type-Options", "nosniff");
+  if (req.path.startsWith("/api")) res.set("Cache-Control", "no-store");
+  next();
+});
+const fail = (res, status, error) => res.status(status).json({ error }),
+  hash = (t) => createHash("sha256").update(t).digest("hex"),
+  derive = promisify(scrypt);
+app.get("/api/health", (_, res) => res.json({ status: "ok" }));
+function match() {
+  let s = state();
+  return {
+    id: "demo",
+    name: "India vs Australia",
+    status: "live",
+    ...s,
+    next: windowFor(s),
+  };
+}
+app.get("/api/matches", (_, res) => res.json([match()]));
+let api = express.Router();
+app.use("/api/matches/demo", api);
+api.get("/balls", (req, res) => {
+  let since = req.query.since ?? "0";
+  if (!valid(since)) return fail(res, 400, "Invalid sequence");
+  let cursor = +since,
+    end = state().seq;
+  res.type("json").write('{"balls":[');
+  function page() {
+    if (res.destroyed) return;
+    let rows = all(
+      "SELECT seq,json FROM balls WHERE seq>? AND seq<=? ORDER BY seq LIMIT 64",
+      cursor,
+      end,
+    );
+    if (!rows.length) return res.end("]}");
+    let prefix = cursor === +since ? "" : ",";
+    cursor = rows.at(-1).seq;
+    if (!res.write(prefix + rows.map((r) => r.json).join(",")))
+      res.once("drain", page);
+    else setImmediate(page);
+  }
+  page();
+});
+app.use("/api", (_, res) => fail(res, 404, "Not found"));
+app.use(express.static("dist"));
+app.use((e, req, res, next) => {
+  if (!e.status) console.error(e);
+  fail(res, e.status || 500, "Request failed");
+});
+server.listen(env.PORT || 3000, "0.0.0.0", () =>
+  console.log("Live on", server.address().port),
+);
