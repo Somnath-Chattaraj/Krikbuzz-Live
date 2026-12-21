@@ -75,6 +75,23 @@ function broadcast(event) {
 }
 function emit(event) {
   broadcast(event);
+  if (pub?.isReady)
+    pub
+      .publish("krikbuzz:demo", JSON.stringify({ instance, event }))
+      .catch(console.error);
+}
+if (env.REDIS_URL) {
+  pub = createClient({ url: env.REDIS_URL, disableOfflineQueue: true });
+  let sub = pub.duplicate();
+  for (let c of [pub, sub]) c.on("error", (e) => console.warn(e.message));
+  sub.on("reconnecting", () => {
+    for (let ws of hub.clients) ws.close(1012);
+  });
+  await Promise.all([pub.connect(), sub.connect()]);
+  await sub.subscribe("krikbuzz:demo", (data) => {
+    let m = JSON.parse(data);
+    if (m.instance !== instance) broadcast(m.event);
+  });
 }
 const valid = (s) =>
   typeof s === "string" && /^\d+$/.test(s) && Number.isSafeInteger(+s);
