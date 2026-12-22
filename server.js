@@ -367,6 +367,27 @@ const chats = () =>
   all(
     "SELECT chat.id,name,text,at FROM chat JOIN users ON users.id=uid ORDER BY chat.id DESC LIMIT 60",
   ).reverse();
+api.get("/snapshot", (req, res) => {
+  let u = user(req);
+  res.json(
+    tx(() => ({
+      match: match(),
+      balls: recent(),
+      chat: chats(),
+      leaderboard: board(),
+      summary: read("summary"),
+      user: u,
+      picks: u
+        ? all(
+            "SELECT * FROM picks WHERE uid=? ORDER BY rowid DESC LIMIT 5",
+            u.id,
+          )
+        : [],
+      key: vapid.publicKey,
+      ai: ai.enabled,
+    })),
+  );
+});
 api.post("/predictions", auth, (req, res) => {
   let { game, innings, over, bucket } = req.body || {};
   if (
