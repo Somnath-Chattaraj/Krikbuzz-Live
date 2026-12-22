@@ -336,6 +336,10 @@ api.get("/balls", (req, res) => {
   page();
 });
 api.get("/leaderboard", (_, res) => res.json({ leaderboard: board() }));
+const chats = () =>
+  all(
+    "SELECT chat.id,name,text,at FROM chat JOIN users ON users.id=uid ORDER BY chat.id DESC LIMIT 60",
+  ).reverse();
 api.post("/predictions", auth, (req, res) => {
   let { game, innings, over, bucket } = req.body || {};
   if (
@@ -366,6 +370,34 @@ api.post("/predictions", auth, (req, res) => {
   });
   if (!pick) return fail(res, 409, "Over locked or already predicted");
   res.json(pick);
+});
+api.post("/chat", auth, async (req, res) => {
+  let text = req.body?.text,
+    uid = req.user.id;
+  if (typeof text !== "string" || !text.trim() || text.length > 280)
+    return fail(res, 400, "Write 1–280 characters");
+  if (limit("chat" + uid, 12, 10000))
+    return fail(res, 429, "Five messages per 10 seconds. Try again shortly.");
+  if (!(await ai.allowed(text.trim())))
+    return fail(res, 422, "Please keep chat respectful");
+  let at = Date.now(),
+    id = tx(() => {
+      if (
+        get("SELECT count(*) n FROM chat WHERE uid=? AND at>?", uid, at - 10000)
+          .n >= 5
+      )
+        return 0;
+      return run(
+        "INSERT INTO chat(uid,text,at) VALUES(?,?,?)",
+        uid,
+        text.trim(),
+        at,
+      ).lastInsertRowid;
+    });
+  if (!id) return fail(res, 429, "Slow down for a moment");
+  let msg = { id, type: "chat", text: text.trim(), at, name: req.user.name };
+  emit(msg);
+  res.json(msg);
 });
 api.post("/simulate", auth, (req, res) => {
   if (req.user.role !== "admin") return fail(res, 403, "Admin only");
