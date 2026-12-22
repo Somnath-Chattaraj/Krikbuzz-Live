@@ -399,6 +399,15 @@ api.post("/chat", auth, async (req, res) => {
   emit(msg);
   res.json(msg);
 });
+api.post("/ask", async (req, res) => {
+  let q = req.body?.question;
+  if (typeof q !== "string" || !q.trim() || q.length > 300)
+    return fail(res, 400, "Ask a short match question");
+  if (limit("ask" + (user(req)?.id || req.ip), 30, 60000))
+    return fail(res, 429, "Try again in a minute");
+  let s = state();
+  res.json({ answer: await ai.ask(q, s, recent(1)), seq: s.seq });
+});
 api.post("/simulate", auth, (req, res) => {
   if (req.user.role !== "admin") return fail(res, 403, "Admin only");
   res.json(tick());
