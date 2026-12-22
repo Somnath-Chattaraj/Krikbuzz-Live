@@ -43,6 +43,32 @@ const read = (k) =>
     JSON.parse(get("SELECT v FROM kv WHERE k=?", k)?.v || "null"),
   save = (k, v) =>
     run("INSERT OR REPLACE INTO kv VALUES(?,?)", k, JSON.stringify(v));
+const vapid = tx(() => {
+  let keys = read("keys") || push.generateVAPIDKeys();
+  save("keys", keys);
+  return keys;
+});
+push.setVapidDetails(
+  env.PUSH_CONTACT || "mailto:admin@example.com",
+  vapid.publicKey,
+  vapid.privateKey,
+);
+async function notify(d) {
+  for (let sub of all("SELECT * FROM subscriptions"))
+    push
+      .sendNotification(
+        JSON.parse(sub.json),
+        JSON.stringify({
+          title: "Wicket! " + d.score + "/" + d.wickets,
+          body: d.commentary,
+        }),
+        { TTL: 60 },
+      )
+      .catch((e) => {
+        if ([404, 410].includes(e.statusCode))
+          run("DELETE FROM subscriptions WHERE endpoint=?", sub.endpoint);
+      });
+}
 const state = () => read("live") || { seq: 0, ...fresh() },
   decode = (row) => JSON.parse(row.json),
   recent = (n = 30) =>
@@ -169,6 +195,7 @@ function tick(seed = false) {
   emit(d);
   if (d.complete || d.ended)
     emit({ type: "leaderboard", leaderboard: board() });
+  if (d.wicket) setImmediate(() => notify(d));
   if (ai.enabled)
     ai.commentary(d)
       .then((line) => {
@@ -411,6 +438,27 @@ api.post("/ask", async (req, res) => {
 api.post("/simulate", auth, (req, res) => {
   if (req.user.role !== "admin") return fail(res, 403, "Admin only");
   res.json(tick());
+});
+api.post("/push", (req, res) => {
+  let sub = req.body;
+  if (
+    typeof sub?.endpoint !== "string" ||
+    !/^https:\/\/(fcm\.googleapis\.com|[a-z0-9.-]+\.push\.services\.mozilla\.com|(?:[a-z0-9-]+\.)*push\.apple\.com)\//i.test(
+      sub?.endpoint,
+    ) ||
+    !sub.keys?.auth ||
+    !sub.keys?.p256dh
+  )
+    return fail(res, 400, "Unsupported push provider");
+  if (req.query.remove)
+    run("DELETE FROM subscriptions WHERE endpoint=?", sub.endpoint);
+  else
+    run(
+      "INSERT OR REPLACE INTO subscriptions VALUES(?,?)",
+      sub.endpoint,
+      JSON.stringify(sub),
+    );
+  res.json({ ok: true });
 });
 app.use("/api", (_, res) => fail(res, 404, "Not found"));
 app.use(express.static("dist"));
