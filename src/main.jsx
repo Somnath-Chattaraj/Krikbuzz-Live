@@ -347,3 +347,179 @@ function Board({ rows, user }) {
     </div>
   );
 }
+function Predict({ w, picks, submit, user }) {
+  let [bucket, set] = useState(""),
+    pick = picks.find(
+      (p) =>
+        w && w.game === p.game && w.over === p.over && w.innings === p.innings,
+    ),
+    prev = picks.find((p) => p.points != null);
+  return (
+    <section className="panel pad predict">
+      <h3>
+        <Target /> Predict the over <small>+10 pts</small>
+      </h3>
+      {w ? (
+        <>
+          <p>
+            How many runs in <b>over {w.over}</b>?
+          </p>
+          <div className="opts">
+            {buckets.map((b) => (
+              <button
+                disabled={!!pick}
+                key={b}
+                className={(pick?.bucket || bucket) === b ? "chosen" : ""}
+                onClick={() => set(b)}
+              >
+                {b.replace("-", "–")}
+              </button>
+            ))}
+          </div>
+          <button
+            className="primary"
+            disabled={!!pick || (!!user && !bucket)}
+            onClick={() => submit({ ...w, bucket })}
+          >
+            {pick ? (
+              <>
+                <Check />
+                Prediction locked
+              </>
+            ) : (
+              <>
+                <LockKeyhole />
+                Lock prediction
+              </>
+            )}
+          </button>
+        </>
+      ) : (
+        <p>Predictions reopen at the end of this innings.</p>
+      )}
+      {prev && (
+        <small>
+          Last pick · Over {prev.over} · {prev.bucket} runs · +{prev.points} pts
+        </small>
+      )}
+    </section>
+  );
+}
+function Social({ chat, ask, setAsk, user, login }) {
+  let [q, set] = useState(""),
+    [history, update] = useState([]),
+    [busy, wait] = useState(false),
+    [error, err] = useState(""),
+    end = useRef();
+  useEffect(() => {
+    let el = end.current;
+    el.scrollTop = el.scrollHeight;
+  }, [chat, history, ask]);
+  async function submit(text) {
+    if (busy) return;
+    if (!ask && !user) return login();
+    if (!text.trim()) return;
+    wait(true);
+    err("");
+    try {
+      let r = await api(
+        ask ? "ask" : "chat",
+        ask ? { question: text } : { text },
+      );
+      if (ask) update((h) => [...h, { text, answer: r.answer }]);
+      set("");
+    } catch (e) {
+      err(e.message);
+    } finally {
+      wait(false);
+    }
+  }
+  let Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+  function speak() {
+    let mic = new Speech();
+    mic.lang = "en-IN";
+    mic.onresult = (e) => set(e.results[0][0].transcript);
+    mic.onerror = () =>
+      err("Microphone unavailable. Type your question below.");
+    mic.start();
+  }
+  return (
+    <section className="panel social" id="social">
+      <div className="tabs">
+        {["Fan chat", "Ask the match"].map((x, i) => (
+          <button
+            key={i}
+            className={+ask === i ? "active" : ""}
+            onClick={() => {
+              setAsk(!!i);
+              set("");
+              err("");
+            }}
+          >
+            {i ? <Sparkles /> : <MessageCircle />}
+            {x}
+          </button>
+        ))}
+      </div>
+      <div className="scroll" ref={end}>
+        {ask ? (
+          <>
+            {!history.length && (
+              <>
+                <p>Ask about this innings</p>
+                {[
+                  "Who is the top scorer?",
+                  "How many sixes?",
+                  "What is the run rate?",
+                ].map((x) => (
+                  <button key={x} onClick={() => submit(x)}>
+                    {x}
+                  </button>
+                ))}
+              </>
+            )}
+            {history.map((h, i) => (
+              <div key={i}>
+                <b>{h.text}</b>
+                <p>{h.answer}</p>
+              </div>
+            ))}
+          </>
+        ) : chat.length ? (
+          chat.map((m) => (
+            <div key={m.id} className="msg">
+              <strong>{m.name}</strong> {m.text}
+            </div>
+          ))
+        ) : (
+          <p>No messages yet. Start the conversation.</p>
+        )}
+      </div>
+      {error && <p role="alert">{error}</p>}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit(q);
+        }}
+      >
+        <input
+          aria-label={ask ? "Question" : "Message"}
+          maxLength={280}
+          placeholder={
+            busy ? "Sending…" : ask ? "Ask a question…" : "Say something…"
+          }
+          value={q}
+          onChange={(e) => set(e.target.value)}
+        />
+        {ask && Speech && (
+          <button type="button" aria-label="Voice input" onClick={speak}>
+            <Mic />
+          </button>
+        )}
+        <button disabled={busy} className="send" aria-label="Send">
+          <SendHorizontal />
+        </button>
+      </form>
+    </section>
+  );
+}
