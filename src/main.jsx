@@ -188,3 +188,60 @@ function Score({ s, online }) {
     </section>
   );
 }
+function Feed({ balls, ai }) {
+  let [filter, set] = useState("All balls");
+  let list = balls
+    .filter(
+      (d) =>
+        filter === "All balls" ||
+        (filter === "Wickets" ? d.wicket : d.runs >= 4),
+    )
+    .reverse();
+  return (
+    <>
+      <div className="filters">
+        {["All balls", "Boundaries", "Wickets"].map((f) => (
+          <button
+            key={f}
+            className={filter === f ? "sel" : ""}
+            onClick={() => set(f)}
+          >
+            {f}
+          </button>
+        ))}
+        <span>
+          <Sparkles size={15} />
+          {ai ? "AI commentary" : "Ball by ball"}
+        </span>
+      </div>
+      {!list.length && <p>No {filter.toLowerCase()} in the recent feed.</p>}
+      {list.map((d, i) => (
+        <div key={d.seq}>
+          {d.ended && (
+            <div className="end">
+              Innings complete · {d.score}/{d.wickets}
+            </div>
+          )}
+          {d.complete && (
+            <div className="end">
+              End of over {d.over}{" "}
+              <span>
+                {d.overRuns} runs · {short[d.innings - 1]} {d.score}/{d.wickets}
+              </span>
+            </div>
+          )}
+          <article>
+            <time>{d.label}</time>
+            <Ball v={d.outcome} />
+            <div>
+              <b>
+                {d.bowler} to {d.batter}
+              </b>
+              <p>{d.commentary}</p>
+            </div>
+          </article>
+        </div>
+      ))}
+    </>
+  );
+}
