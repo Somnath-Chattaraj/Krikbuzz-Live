@@ -245,3 +245,105 @@ function Feed({ balls, ai }) {
     </>
   );
 }
+function Card({ s, summary }) {
+  return (
+    <div className="pad">
+      <h3>
+        {teams[s.innings - 1]} · {s.score}/{s.wickets} ({s.overs})
+      </h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Batting</th>
+            <th>R</th>
+            <th>B</th>
+            <th>4s</th>
+            <th>6s</th>
+            <th>SR</th>
+          </tr>
+        </thead>
+        <tbody>
+          {s.bat.map((p, i) => (
+            <tr key={i}>
+              <td>
+                {p.name}
+                {p.out ? " · out" : i === s.strike ? " *" : ""}
+              </td>
+              <td>{p.r}</td>
+              <td>{p.b}</td>
+              <td>{p.fours}</td>
+              <td>{p.sixes}</td>
+              <td>{p.b ? ((100 * p.r) / p.b).toFixed(1) : "–"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p>Extras · {s.score - s.bat.reduce((n, p) => n + p.r, 0)}</p>
+      <table>
+        <thead>
+          <tr>
+            <th>Bowling</th>
+            <th>O</th>
+            <th>R</th>
+            <th>W</th>
+          </tr>
+        </thead>
+        <tbody>
+          {Object.entries(s.bowl).map(([n, b]) => (
+            <tr key={n}>
+              <td>{n}</td>
+              <td>
+                {Math.floor(b.b / 6)}.{b.b % 6}
+              </td>
+              <td>{b.r}</td>
+              <td>{b.w}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {summary && (
+        <>
+          <h3>Last innings · Match {summary.game}</h3>
+          {summary.lines.map((l) => (
+            <p key={l}>{l}</p>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+function Board({ rows, user }) {
+  return (
+    <div className="pad">
+      <h3>All-time leaderboard</h3>
+      <p>10 points for an exact pick, 3 for a neighbouring bucket.</p>
+      {rows.length ? (
+        <table>
+          <thead>
+            <tr>
+              <th>Fan</th>
+              <th>Scored</th>
+              <th>Exact</th>
+              <th>Points</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={r.id}>
+                <td>
+                  {i + 1}. {r.name}
+                  {user?.id === r.id ? " (you)" : ""}
+                </td>
+                <td>{r.played}</td>
+                <td>{r.correct}</td>
+                <td>{r.points}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p>No scores yet. Predict an over to join.</p>
+      )}
+    </div>
+  );
+}
