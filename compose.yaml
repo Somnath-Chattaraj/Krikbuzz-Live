@@ -1,0 +1,42 @@
+x-app: &app
+  build: .
+  restart: unless-stopped
+  volumes:
+    - live:/app/data
+  environment: &config
+    AI_URL: ${AI_URL:-http://ollama:11434/v1}
+    AI_MODEL: ${AI_MODEL:-qwen2.5:0.5b}
+    AI_KEY: ${AI_KEY:-}
+    REDIS_URL: redis://redis:6379
+services:
+  app:
+    <<: *app
+    ports: ["3000:3000"]
+    depends_on: [redis]
+  replica:
+    <<: *app
+    profiles: [scale]
+    ports: ["3001:3000"]
+    environment:
+      <<: *config
+      REPLICA: "1"
+    depends_on:
+      app:
+        condition: service_healthy
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+  ollama:
+    image: ollama/ollama
+    profiles: [local-ai]
+    volumes: ["models:/root/.ollama"]
+  pull:
+    image: ollama/ollama
+    profiles: [local-ai]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh","-c","until ollama pull qwen2.5:0.5b; do sleep 5; done"]
+    depends_on: [ollama]
+volumes:
+  live:
+  models:

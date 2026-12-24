@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: krikbuzz-live
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    disk:
+      name: match-data
+      mountPath: /app/data
+      sizeGB: 1
+    envVars:
+      - key: AI_URL
+        value: https://api.openai.com/v1
+      - key: AI_MODEL
+        value: gpt-4o-mini
+      - key: AI_KEY
+        sync: false
