@@ -523,3 +523,383 @@ function Social({ chat, ask, setAsk, user, login }) {
     </section>
   );
 }
+function Login({ close, success }) {
+  let [signup, mode] = useState(false),
+    [error, err] = useState(""),
+    ref = useRef();
+  useEffect(() => {
+    ref.current.showModal();
+  }, []);
+  async function submit(e) {
+    e.preventDefault();
+    try {
+      let r = await api(
+        "/api/auth/" + (signup ? "signup" : "login"),
+        Object.fromEntries(new FormData(e.target)),
+      );
+      localStorage.token = r.token;
+      success();
+    } catch (e) {
+      err(e.message);
+    }
+  }
+  return (
+    <dialog ref={ref} onCancel={close}>
+      <button aria-label="Close" onClick={close}>
+        <X />
+      </button>
+      <h2>{signup ? "Join Krikbuzz" : "Sign in"}</h2>
+      <form onSubmit={submit}>
+        {signup && (
+          <label>
+            Name
+            <input name="name" required maxLength="40" />
+          </label>
+        )}
+        <label>
+          Email
+          <input type="email" name="email" required />
+        </label>
+        <label>
+          Password
+          <input type="password" name="password" required minLength="8" />
+        </label>
+        {error && <p role="alert">{error}</p>}
+        <button className="primary">
+          {signup ? "Create account" : "Sign in"}
+        </button>
+      </form>
+      <button
+        onClick={() => {
+          mode(!signup);
+          err("");
+        }}
+      >
+        {signup ? "Already a fan? Sign in" : "New here? Create an account"}
+      </button>
+    </dialog>
+  );
+}
+function App() {
+  let [failed, setFailed] = useState(false);
+  let [data, set] = useState(() => JSON.parse(localStorage.last || "null")),
+    [online, live] = useState(false),
+    [tab, change] = useState(0),
+    [login, show] = useState(false),
+    [ask, setAsk] = useState(false),
+    [notice, note] = useState(""),
+    [alerts, ring] = useState(false),
+    [version, reload] = useState(0);
+  useEffect(() => {
+    if ("serviceWorker" in navigator)
+      navigator.serviceWorker
+        .register("/sw.js")
+        .then(async () =>
+          ring(
+            !!(await (
+              await navigator.serviceWorker.ready
+            ).pushManager?.getSubscription()),
+          ),
+        )
+        .catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!notice) return;
+    let id = setTimeout(() => note(""), 4200);
+    return () => clearTimeout(id);
+  }, [notice]);
+  useEffect(() => {
+    if (data) {
+      let { match, balls, summary } = data;
+      localStorage.last = JSON.stringify({
+        match,
+        balls,
+        summary,
+        picks: [],
+        chat: [],
+        leaderboard: [],
+      });
+    }
+  }, [data]);
+  useEffect(() => {
+    let stop = false,
+      ws,
+      timer,
+      seq = data?.match.seq || 0;
+    function retry() {
+      if (!stop) {
+        setFailed(true);
+        live(false);
+        timer = setTimeout(connect, 1200);
+      }
+    }
+    async function connect() {
+      try {
+        let d = await api("snapshot");
+        if (stop) return;
+        if (!seq || seq >= d.match.seq) {
+          seq = d.match.seq;
+          set(d);
+        } else set((old) => ({ ...d, match: old.match, balls: old.balls }));
+        ws = new WebSocket(
+          (location.protocol === "https:" ? "wss://" : "ws://") +
+            location.host +
+            "/ws?matchId=demo&since=" +
+            seq,
+        );
+        ws.onopen = () => {
+          setFailed(false);
+          live(true);
+        };
+        ws.onclose = retry;
+        ws.onmessage = (e) => {
+          let m = JSON.parse(e.data);
+          if (m.type === "ball") {
+            if (m.seq !== seq + 1) return ws.close();
+            seq = m.seq;
+          }
+          set((prev) => {
+            if (m.type === "ball")
+              return {
+                ...prev,
+                match: m.state,
+                balls: [...prev.balls, m].slice(-60),
+                picks: prev.picks.map((p) =>
+                  (m.complete || m.ended) &&
+                  m.game === p.game &&
+                  m.innings === p.innings &&
+                  m.over === p.over
+                    ? { ...p, points: points(m.overRuns, p.bucket) }
+                    : p,
+                ),
+              };
+            if (m.type === "chat")
+              return { ...prev, chat: [...prev.chat, m].slice(-60) };
+            if (m.type === "commentary")
+              return {
+                ...prev,
+                balls: prev.balls.map((b) =>
+                  b.seq === m.seq ? { ...b, commentary: m.commentary } : b,
+                ),
+              };
+            return {
+              ...prev,
+              [m.type]: m.type === "summary" ? m : m.leaderboard,
+            };
+          });
+        };
+      } catch {
+        retry();
+      }
+    }
+    connect();
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+      ws?.close();
+    };
+  }, [version]);
+  async function toggle() {
+    try {
+      if (!window.PushManager || !navigator.serviceWorker) throw Error();
+      let reg = await navigator.serviceWorker.ready,
+        sub = await reg.pushManager.getSubscription();
+      if (sub) {
+        await api("push?remove=1", sub);
+        await sub.unsubscribe();
+        ring(false);
+        note("Wicket alerts off");
+      } else {
+        let s = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: data.key,
+        });
+        await api("push", s);
+        ring(true);
+        note("Wicket alerts enabled");
+      }
+    } catch {
+      note(
+        "Wicket alerts need notification permission and a supported HTTPS browser.",
+      );
+    }
+  }
+  async function predict(p) {
+    if (!data.user) return show(true);
+    try {
+      let pick = await api("predictions", p);
+      set((d) => ({ ...d, picks: [pick, ...d.picks].slice(0, 5) }));
+    } catch (e) {
+      note(e.message);
+    }
+  }
+  function jump(i) {
+    change(i);
+    document.querySelector("#centre")?.scrollIntoView({ behavior: "smooth" });
+  }
+  const s = data?.match,
+    w = s && windowFor(s);
+  return (
+    <>
+      <header>
+        <nav>
+          <a href="/" className="brand">
+            <img src="/ball.svg" width="36" />
+            Krikbuzz <span>Live</span>
+          </a>
+          <div className="navlinks">
+            <button
+              className={tab !== 2 ? "here" : ""}
+              onClick={() => {
+                change(0);
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+            >
+              <Radio />
+              Match centre
+            </button>
+            <button className={tab === 2 ? "here" : ""} onClick={() => jump(2)}>
+              <Trophy />
+              Leaderboard
+            </button>
+          </div>
+          <button
+            className="bell"
+            aria-label="Toggle wicket notifications"
+            title="Wicket notifications"
+            onClick={toggle}
+          >
+            {alerts ? <BellRing /> : <Bell />}
+          </button>
+          {data?.user ? (
+            <button
+              className="account"
+              title="Sign out"
+              onClick={async () => {
+                try {
+                  await api("/api/auth/logout", {});
+                } finally {
+                  delete localStorage.token;
+                  reload((x) => x + 1);
+                }
+              }}
+            >
+              {data.user.name.slice(0, 12)}
+              <LogOut />
+            </button>
+          ) : (
+            <button className="account" onClick={() => show(true)}>
+              Sign in
+            </button>
+          )}
+        </nav>
+      </header>
+      {!s ? (
+        <main role="status">
+          {failed
+            ? "Unable to reach the match. Retrying…"
+            : "Connecting to the match…"}
+        </main>
+      ) : (
+        <main>
+          <div className="title">
+            <h1>Match centre</h1>
+            <span>
+              <Activity />{" "}
+              {online ? "Live updates" : "Reconnecting · saved score"}
+            </span>
+          </div>
+          <Score s={s} online={online} />
+          <div className="grid">
+            <section className="panel" id="centre">
+              <div className="tabs">
+                {[<MessagesSquare />, <ChartNoAxesColumn />, <Trophy />].map(
+                  (icon, i) => (
+                    <button
+                      key={i}
+                      className={tab === i ? "active" : ""}
+                      onClick={() => change(i)}
+                    >
+                      {icon}
+                      {["Commentary", "Scorecard", "Leaderboard"][i]}
+                    </button>
+                  ),
+                )}
+              </div>
+              {tab === 0 ? (
+                <Feed balls={data.balls} ai={data.ai} />
+              ) : tab === 1 ? (
+                <Card s={s} summary={data.summary} />
+              ) : (
+                <Board rows={data.leaderboard} user={data.user} />
+              )}
+            </section>
+            <aside>
+              <Predict
+                w={w}
+                key={JSON.stringify(w)}
+                picks={data.picks}
+                submit={predict}
+                user={data.user}
+              />
+              <Social
+                chat={data.chat}
+                ask={ask}
+                setAsk={setAsk}
+                user={data.user}
+                login={() => show(true)}
+              />
+            </aside>
+          </div>
+          <div className="mobile">
+            <button onClick={() => jump(0)}>
+              <Radio />
+              Feed
+            </button>
+            <button
+              onClick={() =>
+                document.querySelector(".predict").scrollIntoView()
+              }
+            >
+              <Target />
+              Predict
+            </button>
+            <button
+              onClick={() => {
+                setAsk(false);
+                document.querySelector("#social").scrollIntoView();
+              }}
+            >
+              <MessageCircle />
+              Chat
+            </button>
+            <button
+              onClick={() => {
+                setAsk(true);
+                document.querySelector("#social").scrollIntoView();
+              }}
+            >
+              <Sparkles />
+              Ask
+            </button>
+          </div>
+        </main>
+      )}
+      {login && (
+        <Login
+          close={() => show(false)}
+          success={() => {
+            show(false);
+            reload((x) => x + 1);
+          }}
+        />
+      )}
+      {notice && (
+        <div className="toast" role="status">
+          {notice}
+        </div>
+      )}
+    </>
+  );
+}
+createRoot(document.getElementById("root")).render(<App />);
