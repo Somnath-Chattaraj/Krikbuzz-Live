@@ -1,10 +1,41 @@
 import { teams } from "./game.js";
-const url = process.env.AI_URL,
+const url = process.env.AI_URL?.replace(/\/+$/, ""),
   key = process.env.AI_KEY;
-export const enabled = !!url;
+const free = url === "https://openrouter.ai/api/v1";
+export const enabled = !!url && (!free || !!key);
+let storage;
+export function attachStorage(store) {
+  storage = store;
+}
+
+// Count attempts, including timeouts, across restarts and Compose replicas.
+function reserve(kind) {
+  if (!storage) return false;
+  return storage.tx(() => {
+    const now = Date.now();
+    const calls = (storage.read("router:calls") || []).filter(
+      (c) => now - c.at < 86400000,
+    );
+    if (
+      calls.length >= 50 ||
+      calls.filter((c) => now - c.at < 60000).length >= 20
+    )
+      return false;
+    const cap = { delivery: 12, summary: 3 }[kind];
+    if (cap && calls.filter((c) => c.kind === kind).length >= cap) return false;
+    storage.save("router:calls", [...calls, { at: now, kind }]);
+    return true;
+  });
+}
 let failures = 0;
-async function choose(task, input, choices, timeout = 2500) {
-  if (!url) return -1;
+async function choose(
+  task,
+  input,
+  choices,
+  timeout = 2500,
+  kind = "interactive",
+) {
+  if (!enabled || (free && !reserve(kind))) return -1;
   try {
     let res = await fetch(url + "/chat/completions", {
       method: "POST",
@@ -14,9 +45,11 @@ async function choose(task, input, choices, timeout = 2500) {
         ...(key ? { Authorization: "Bearer " + key } : {}),
       },
       body: JSON.stringify({
-        model: process.env.AI_MODEL || "qwen2.5:0.5b",
+        model: free
+          ? "openrouter/free"
+          : process.env.AI_MODEL || "qwen2.5:0.5b",
         temperature: 0,
-        max_tokens: 5,
+        max_tokens: free ? 64 : 5,
         messages: [
           {
             role: "system",
@@ -79,6 +112,21 @@ export function lines(d) {
 export async function commentary(d) {
   let options = lines(d);
   let { batter, bowler, outcome, score, wickets, overs } = d;
+  if (free && enabled && storage) {
+    // Cache only a phrase index. Player names and figures always come from this ball.
+    const cacheKey = "router:phrase:v1:" + outcome;
+    const cached = storage.read(cacheKey);
+    if (Number.isInteger(cached) && options[cached]) return options[cached];
+    const index = await choose(
+      "Choose the clearest cricket line for this outcome.",
+      { outcome },
+      lines({ ...d, batter: "Batter", bowler: "Bowler" }),
+      6000,
+      "delivery",
+    );
+    if (index >= 0) storage.save(cacheKey, index);
+    return options[index];
+  }
   let i = await choose(
     "Write cricket commentary. Choose the best matching sentence for the delivery.",
     { batter, bowler, outcome, score, wickets, overs },
@@ -128,6 +176,8 @@ export async function highlights(s) {
     "Select the most interesting boundary highlight.",
     s.bat,
     facts.slice(2),
+    5000,
+    "summary",
   );
   return [facts[0], facts[1], facts[i === 1 ? 3 : 2]];
 }

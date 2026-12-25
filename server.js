@@ -43,6 +43,7 @@ const read = (k) =>
     JSON.parse(get("SELECT v FROM kv WHERE k=?", k)?.v || "null"),
   save = (k, v) =>
     run("INSERT OR REPLACE INTO kv VALUES(?,?)", k, JSON.stringify(v));
+ai.attachStorage({ read, save, tx });
 const vapid = tx(() => {
   let keys = read("keys") || push.generateVAPIDKeys();
   save("keys", keys);

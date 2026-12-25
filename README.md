@@ -22,7 +22,9 @@ ollama pull qwen2.5:0.5b
 npm run demo
 ```
 
-Alternatively supply an OpenAI-compatible Chat Completions endpoint through environment variables. AI_URL ends at the version path, for example https://api.openai.com/v1. Set AI_MODEL and AI_KEY in the service environment. Keep the key server-side. Hosted inference sends the relevant match data, question or chat message to the provider. At the default pace a continuously running demo requests about 36,000 commentary completions a day. Set provider spending limits.
+**Free hosted AI with OpenRouter.** Create an [OpenRouter key](https://openrouter.ai/settings/keys) and store it as AI_KEY in Render's server environment. The Blueprint sets AI_URL to `https://openrouter.ai/api/v1` and AI_MODEL to `openrouter/free`. The adapter pins the free router for that endpoint even if AI_MODEL is misconfigured. There is no paid fallback. For Compose set all three variables and omit the local-ai profile. Keep secrets out of Git and browser code.
+
+The [free model limits](https://openrouter.ai/collections/free-models) are much lower than 36,000 deliveries per day. This app limits attempts to 20 per minute and 50 per rolling day across instances sharing the database. At most 12 daily calls select commentary templates and 3 choose summary highlights. That leaves at least 35 slots for questions and moderation if the provider has capacity. The model picks a phrase per outcome. Only its index is cached, so names and scores always come from the actual delivery. Use local Ollama for a fresh model request per delivery. Hosted requests can send questions, chat text and match data to third-party providers. Missing credentials, exhausted quotas and outages retain local commentary, stat answers and basic word filtering. The filter can miss subtle abuse.
 
 ## Docker and Render
 
@@ -44,7 +46,7 @@ docker run --rm -p 3000:3000 -v krik-live:/app/data -e AI_URL -e AI_KEY -e AI_MO
 **Render deployment**
 
 1. Push this directory as the root of a Git repository. Create a Render Blueprint from the repository and select render.yaml.
-2. Review the paid Starter service and 1 GB persistent disk. Supply AI_KEY for the configured OpenAI model, or change AI_URL and AI_MODEL to your provider. Set PUSH_CONTACT to a real mailto URI for Web Push.
+2. Review the paid Starter service and 1 GB persistent disk. Supply your OpenRouter key as AI_KEY. For an existing deployment replace the old key before switching endpoints. Set PUSH_CONTACT to a real mailto URI for Web Push.
 3. Deploy and check /api/health. Open the service URL in two browser sessions. Run the load script below against the deployed origin.
 4. Keep one instance on this Blueprint. The long-lived process runs the simulator, HTTP and WebSockets together. The Redis Compose configuration shares a local SQLite volume on one machine. Multiple Render machines need a shared database first.
 

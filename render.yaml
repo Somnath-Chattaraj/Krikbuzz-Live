@@ -10,8 +10,8 @@ services:
       sizeGB: 1
     envVars:
       - key: AI_URL
-        value: https://api.openai.com/v1
+        value: https://openrouter.ai/api/v1
       - key: AI_MODEL
-        value: gpt-4o-mini
+        value: openrouter/free
       - key: AI_KEY
         sync: false
