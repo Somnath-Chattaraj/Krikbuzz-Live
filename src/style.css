@@ -876,3 +876,13 @@ label input {
     font-size: 16px;
   }
 }
+.model-credit {
+  font-size: 10px;
+  color: #5344b7;
+  background: #efedff;
+  font-weight: 800;
+  margin-left: 4px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  vertical-align: middle;
+}

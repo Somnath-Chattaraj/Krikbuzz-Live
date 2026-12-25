@@ -18,6 +18,7 @@
     "@fontsource-variable/space-grotesk": "^5.3.1",
     "express": "^5.3.0",
     "lucide-react": "^1.94.0",
+    "node-llama-cpp": "3.22.5",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "redis": "^6.4.0",
@@ -30,5 +31,10 @@
   },
   "engines": {
     "node": ">=24"
+  },
+  "overrides": {
+    "cmake-js": {
+      "tar": "8.2.1"
+    }
   }
 }

@@ -49,7 +49,8 @@ async function choose(
           ? "openrouter/free"
           : process.env.AI_MODEL || "qwen2.5:0.5b",
         temperature: 0,
-        max_tokens: free ? 64 : 5,
+        max_tokens: free ? 512 : 5,
+        ...(free ? { reasoning: { enabled: false } } : {}),
         messages: [
           {
             role: "system",
@@ -63,7 +64,8 @@ async function choose(
       }),
     });
     if (!res.ok) throw Error("HTTP " + res.status);
-    let answer = (await res.json()).choices[0].message.content.trim();
+    let answer = (await res.json())?.choices?.[0]?.message?.content?.trim();
+    if (!answer) throw Error("empty model response");
     let index = answer.match(/^(?:index\s*)?(\d+)(?:[. :)=]|$)/i)?.[1];
     if (choices[index]) return +index;
     throw Error("invalid choice");

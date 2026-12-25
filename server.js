@@ -9,6 +9,7 @@ import { createClient } from "redis";
 import * as push from "web-push";
 import { fresh, deliver, buckets, points, windowFor } from "./game.js";
 import * as ai from "./ai.js";
+import { embedded, writeLine } from "./inference.js";
 const env = process.env,
   dir = env.DATA_DIR || "data",
   primary = env.REPLICA !== "1",
@@ -169,6 +170,16 @@ setInterval(() => {
     }
   }
 }, 15000);
+async function enrich(d) {
+  const generated = await writeLine(d);
+  const line = generated || (ai.enabled && (await ai.commentary(d)));
+  if (!line) return;
+  d.commentary = line;
+  d.ai = true;
+  d.source = generated ? "SmolLM2" : "model-selected";
+  run("UPDATE balls SET json=? WHERE seq=?", JSON.stringify(d), d.seq);
+  emit({ type: "commentary", seq: d.seq, commentary: line, source: d.source });
+}
 function tick(seed = false) {
   let { d, s } = tx(() => {
     let prev = state(),
@@ -197,16 +208,7 @@ function tick(seed = false) {
   if (d.complete || d.ended)
     emit({ type: "leaderboard", leaderboard: board() });
   if (d.wicket) setImmediate(() => notify(d));
-  if (ai.enabled)
-    ai.commentary(d)
-      .then((line) => {
-        if (!line) return;
-        d.commentary = line;
-        d.ai = true;
-        run("UPDATE balls SET json=? WHERE seq=?", JSON.stringify(d), d.seq);
-        emit({ type: "commentary", seq: d.seq, commentary: line });
-      })
-      .catch(console.error);
+  if (embedded || ai.enabled) enrich(d).catch(console.error);
   if (d.ended)
     ai.highlights(s)
       .then((lines) => {
@@ -385,7 +387,7 @@ api.get("/snapshot", (req, res) => {
           )
         : [],
       key: vapid.publicKey,
-      ai: ai.enabled,
+      ai: ai.enabled || embedded,
     })),
   );
 });
