@@ -199,6 +199,7 @@ function tick(seed = false) {
           points(d.overRuns, p.bucket),
           p.rowid,
         );
+    if (d.ended && d.innings === 1) save("firstInnings", s);
     save("live", s);
     run("INSERT INTO balls VALUES(?,?)", d.seq, JSON.stringify(d));
     return { d, s };
@@ -457,7 +458,20 @@ api.post("/ask", async (req, res) => {
   if (limit("ask" + (user(req)?.id || req.ip), 30, 60000))
     return fail(res, 429, "Try again in a minute");
   let s = state();
-  res.json({ answer: await ai.ask(q, s, recent(1)), seq: s.seq });
+  // Older databases may be mid-chase without the saved innings break.
+  let first = s.innings === 2 ? read("firstInnings") : undefined;
+  if (s.innings === 2 && first?.game !== s.game) {
+    const row = get(
+      "SELECT json FROM balls WHERE seq < ? AND json_extract(json, '$.innings') = 1 ORDER BY seq DESC LIMIT 1",
+      s.seq,
+    );
+    first = row && decode(row).state;
+  }
+  const last = get("SELECT json FROM balls WHERE seq=?", s.seq);
+  res.json({
+    answer: await ai.ask(q, s, last ? [decode(last)] : [], first),
+    seq: s.seq,
+  });
 });
 api.post("/simulate", auth, (req, res) => {
   if (req.user.role !== "admin") return fail(res, 403, "Admin only");

@@ -1,3 +1,4 @@
+import { scorecardAnswer } from "./scorecard-answers.js";
 import { teams } from "./game.js";
 const url = process.env.AI_URL?.replace(/\/+$/, ""),
   key = process.env.AI_KEY;
@@ -186,7 +187,7 @@ export async function highlights(s) {
 function best(s) {
   return s.bat.filter((p) => p.b || !s.legal).sort((a, b) => b.r - a.r)[0];
 }
-export async function ask(q, s, balls) {
+export async function ask(q, s, balls, firstInnings) {
   let a = best(s),
     team = teams[s.innings - 1],
     last = balls.at(-1);
@@ -265,40 +266,8 @@ export async function ask(q, s, balls) {
     .replaceAll("’", "'")
     .replace(/who's/g, "who is")
     .replace(/what's/g, "what is");
-  let player = s.bat.find(
-    (p) =>
-      input.includes(p.name.toLowerCase()) ||
-      input.split(/[^a-z]+/).includes(p.name.toLowerCase().split(" ").at(-1)),
-  );
-  if (player) {
-    let rest = input
-      .replace(player.name.toLowerCase(), "player")
-      .replace(player.name.toLowerCase().split(" ").at(-1), "player")
-      .replaceAll("'s", "")
-      .replace(/[?.!]/g, "")
-      .trim();
-    if (
-      !/^(how many runs (did|has) player (score|scored)|what is player score|player score|how much did player score|how is player doing)$/.test(
-        rest,
-      )
-    )
-      return refusal;
-    if (!player.b)
-      return player.name + " has not faced a legal delivery in this innings.";
-    let opts = [
-      player.name + " has " + player.r + " runs off " + player.b + " balls.",
-      player.name + " · " + player.r + " (" + player.b + ")",
-    ];
-    return (
-      opts[
-        await choose(
-          "Answer with the best supported batting line.",
-          { question: q, player },
-          opts,
-        )
-      ] || opts[0]
-    );
-  }
+  const answer = scorecardAnswer(input, s, firstInnings);
+  if (answer) return answer;
   if (
     /most (sixes|fours|wickets)|last (match|innings|overs?)|who (hit|bowled|scored) (the )?(last|a) (six|four)|\bwho\b.*wickets/.test(
       input,

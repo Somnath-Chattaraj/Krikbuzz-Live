@@ -480,11 +480,11 @@ function Social({ chat, ask, setAsk, user, login }) {
           <>
             {!history.length && (
               <>
-                <p>Ask about this innings</p>
+                <p>Ask about the teams, players or score</p>
                 {[
                   "Who is the top scorer?",
-                  "How many sixes?",
-                  "What is the run rate?",
+                  "Which teams are playing?",
+                  "How many wickets has Bumrah taken?",
                 ].map((x) => (
                   <button key={x} onClick={() => submit(x)}>
                     {x}
