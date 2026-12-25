@@ -43,3 +43,25 @@ test("OpenRouter uses free routing, caches no player data and caps calls", async
   await ai.allowed("Well played");
   assert.equal(requests.length, 51);
 });
+
+test("Empty provider replies preserve the recorded answer and local abuse filter", async (t) => {
+  process.env.AI_URL = "https://openrouter.ai/api/v1";
+  process.env.AI_KEY = "dummy";
+  const ai = await import("../ai.js?empty");
+  const data = new Map();
+  ai.attachStorage({
+    tx: (fn) => fn(),
+    read: (k) => data.get(k),
+    save: (k, v) => data.set(k, v),
+  });
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ choices: [{ message: { content: null } }] }),
+  );
+  const { state, data: ball } = deliver(fresh(), 1, 6);
+  assert.match(
+    await ai.ask("Who is the top scorer?", state, [ball]),
+    /Rohit Sharma.*6/,
+  );
+  assert.equal(await ai.allowed("you idiot"), false);
+  assert.equal(await ai.commentary(ball), undefined);
+});

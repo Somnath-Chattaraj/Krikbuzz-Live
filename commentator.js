@@ -20,40 +20,40 @@ const grammars = new Map();
 // that can be supported by the outcome, never a shot location or a speed.
 const phrases = {
   0: [
-    ["Dot ball. ", "No run. ", ""],
-    ["B keeps A quiet.", "A gets nothing off B.", "B holds A to a dot."],
+    ["Dot ball. ", ""],
+    ["B keeps A quiet.", "No run off B.", "A can't score."],
   ],
   1: [
-    ["A takes", "A picks up", "A collects"],
-    [" a single off B.", " one run off B."],
+    ["A takes", "A adds", "A collects"],
+    [" one.", " a single."],
   ],
   2: [
-    ["A collects", "A picks up", "A runs"],
-    [" two off B.", " a pair of runs off B."],
+    ["A runs", "A takes", "A adds"],
+    [" two.", " two more."],
   ],
   3: [
-    ["A collects", "A runs", "A picks up"],
-    [" three off B.", " three runs off B."],
+    ["A adds", "A takes", "A collects"],
+    [" three.", " three runs."],
   ],
   4: [
-    ["Four! ", "To the rope! ", ""],
-    ["A finds the boundary off B.", "A hits B for four."],
+    ["Four! ", ""],
+    ["A finds the rope.", "A hits a boundary."],
   ],
   6: [
-    ["Six! ", "Maximum! ", ""],
-    ["A clears the ropes off B.", "A hits B for six."],
+    ["Six! ", ""],
+    ["A clears the rope.", "A hits a maximum."],
   ],
   W: [
-    ["Wicket! ", "Gone! ", "Out! "],
-    ["B dismisses A.", "A falls to B.", "B gets the wicket of A."],
+    ["Gone! ", "Out! ", ""],
+    ["B dismisses A.", "A falls to B."],
   ],
   Wd: [
-    ["Wide from B. ", "B bowls a wide. "],
-    ["One extra.", "That adds one extra."],
+    ["Wide", "One wide"],
+    [" from B.", " by B."],
   ],
   Nb: [
-    ["No ball from B. ", "B bowls a no-ball. "],
-    ["One extra.", "One added to the total."],
+    ["No ball", "One no-ball"],
+    [" from B.", " by B."],
   ],
 };
 function alternatives(xs) {
@@ -66,16 +66,8 @@ async function compose(d) {
       "root ::= " + alternatives(first) + " " + alternatives(last);
     grammars.set(d.outcome, await llama.createGrammar({ grammar }));
   }
-  const input =
-    "Write one short cricket commentary line. A bats against B.\nOver " +
-    d.label +
-    ", result " +
-    d.outcome +
-    ", score " +
-    d.score +
-    "/" +
-    d.wickets +
-    ".\nCommentary: ";
+  // Keep the instruction prefix constant for KV reuse on low-CPU hosts.
+  const input = "Cricket call. A bats, B bowls. Result: " + d.outcome + "\n";
   const call = await writer.generateCompletion(input, {
     grammar: grammars.get(d.outcome),
     maxTokens: 48,
